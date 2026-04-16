@@ -37,7 +37,7 @@ llms:
     top_p: 1.0
     max_tokens: 128000
     max_retries: 10
-    timeout: 600
+    # timeout: 600
     api_key: ${INFERENCE_NVIDIA_API_KEY}
     chat_template_kwargs:
       enable_thinking: true
@@ -109,9 +109,9 @@ functions:
 
   deep_research_agent:
     _type: deep_research_agent
-    researcher_llm: claude_46_opus # gpt_oss_llm # nemotron_llm
-    planner_llm: claude_46_opus # gpt_oss_llm # claude_46_opus
-    orchestrator_llm: claude_46_opus # gpt52_llm # gpt52_llm
+    researcher_llm: gpt52_llm # gpt_oss_llm # nemotron_llm
+    planner_llm: gpt52_llm # gpt_oss_llm # claude_46_opus
+    orchestrator_llm: gpt52_llm # gpt52_llm # gpt52_llm
     max_loops: 2
     tools:
       - paper_search_tool
@@ -123,11 +123,11 @@ workflow:
 eval:
   general:
     workflow_alias: "aiq-deepresearcher"
-    output_dir: frontends/benchmarks/deepresearch_bench2/results/run_1
+    output_dir: frontends/benchmarks/deepresearch_bench_II/results/run_1
     max_concurrency: 4
     dataset:
       _type: jsonl
-      file_path: frontends/benchmarks/deepresearch_bench2/data/tasks_and_rubrics.jsonl
+      file_path: frontends/benchmarks/deepresearch_bench_II/data/tasks_and_rubrics.jsonl
       structure:
         question_key: prompt
         answer_key: content
