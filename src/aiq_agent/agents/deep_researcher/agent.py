@@ -38,7 +38,10 @@ from aiq_agent.common import load_prompt
 from aiq_agent.common import render_prompt_template
 
 from .custom_middleware import EmptyContentFixMiddleware
+from .custom_middleware import EmptyResponseRetryMiddleware
+from .custom_middleware import ReportValidationMiddleware
 from .custom_middleware import TodoSanitizationMiddleware
+from .custom_middleware import ToolCallBudgetMiddleware
 from .custom_middleware import ToolNameSanitizationMiddleware
 from .models import DeepResearchAgentState
 
@@ -170,12 +173,16 @@ class DeepResearcherAgent:
         def backend(rt):
             return StateBackend(rt)
 
+        valid_tool_names = [t.name for t in self.all_tools] + _MIDDLEWARE_TOOL_NAMES
+
         subagent_middleware = [
             TodoListMiddleware(),
             FilesystemMiddleware(backend=backend),
             EmptyContentFixMiddleware(),
-            ToolNameSanitizationMiddleware(valid_tool_names=[t.name for t in self.all_tools] + _MIDDLEWARE_TOOL_NAMES),
+            ToolNameSanitizationMiddleware(valid_tool_names=valid_tool_names),
             TodoSanitizationMiddleware(),
+            ToolCallBudgetMiddleware(max_tool_calls=32),
+            EmptyResponseRetryMiddleware(min_content_length=100, max_retries=3),
             ModelRetryMiddleware(
                 max_retries=10,
                 backoff_factor=2.0,
@@ -186,8 +193,11 @@ class DeepResearcherAgent:
             TodoListMiddleware(),
             FilesystemMiddleware(backend=backend),
             EmptyContentFixMiddleware(),
-            ToolNameSanitizationMiddleware(valid_tool_names=[t.name for t in self.all_tools] + _MIDDLEWARE_TOOL_NAMES),
+            ToolNameSanitizationMiddleware(valid_tool_names=valid_tool_names),
             TodoSanitizationMiddleware(),
+            ToolCallBudgetMiddleware(max_tool_calls=24),
+            ReportValidationMiddleware(min_length=5000, min_sections=2, max_retries=5),
+            EmptyResponseRetryMiddleware(min_content_length=1000, max_retries=2),
             ModelRetryMiddleware(
                 max_retries=10,
                 backoff_factor=2.0,

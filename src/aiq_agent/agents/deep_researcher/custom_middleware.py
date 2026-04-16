@@ -21,6 +21,7 @@ import logging
 from langchain.agents.middleware import AgentMiddleware
 from langchain.agents.middleware.types import ModelResponse
 from langchain_core.messages import AIMessage
+from langchain_core.messages import HumanMessage
 from langchain_core.messages import ToolMessage
 
 logger = logging.getLogger(__name__)
@@ -279,3 +280,198 @@ class TodoSanitizationMiddleware(AgentMiddleware):
                 new_result.append(msg)
 
         return ModelResponse(result=new_result, structured_response=response.structured_response)
+
+
+class ToolCallBudgetMiddleware(AgentMiddleware):
+    """Middleware that enforces a hard cap on total tool calls per agent run.
+
+    2 states:
+    1. NORMAL (used <= max): pass through — even if the response crosses the
+       budget, let it execute. The model naturally gets one extra batch.
+    2. EXHAUSTED (used > max): prepend HumanMessage nudge requesting synthesis.
+       If the model still tries tool calls, retry with tools=[] so the model
+       is forced to produce a text-only synthesis response.
+
+    Stateless: counts tool calls already executed by counting ToolMessages in
+    the request history. Each subagent starts with a fresh message list, so a
+    single instance can be safely shared across subagents.
+    """
+
+    _BUDGET_EXHAUSTED_HUMAN_MSG = (
+        "[SYSTEM: Your tool budget for this task is exhausted. "
+        "You cannot make any more tool calls. Synthesize your findings from the "
+        "work you already completed and return your final response now. "
+        "The parent orchestrator still has full tool access and will continue the workflow.]"
+    )
+
+    def __init__(self, max_tool_calls: int = 32):
+        self.max_tool_calls = max_tool_calls
+
+    async def awrap_model_call(self, request, handler):
+        used = sum(1 for msg in request.messages if isinstance(msg, ToolMessage))
+
+        # Budget exhausted: nudge model to synthesize.
+        if used > self.max_tool_calls:
+            logger.info("Tool call budget: synthesis turn (%d/%d used)", used, self.max_tool_calls)
+            nudge = HumanMessage(content=self._BUDGET_EXHAUSTED_HUMAN_MSG)
+            response = await handler(request.override(messages=[*request.messages, nudge]))
+            # If model still tries tool calls, retry with tools removed entirely.
+            # tools=[] is safe: LangChain factory omits the tools param from the
+            # API request when the list is empty (falsy check in _get_bound_model).
+            for msg in response.result:
+                if isinstance(msg, AIMessage) and msg.tool_calls:
+                    logger.warning(
+                        "Tool call budget: model ignored nudge, retrying without tools (%d/%d)",
+                        used,
+                        self.max_tool_calls,
+                    )
+                    return await handler(
+                        request.override(
+                            messages=[*request.messages, nudge],
+                            tools=[],
+                            tool_choice=None,
+                        )
+                    )
+            return response
+
+        # Normal: pass through (even if response crosses budget).
+        return await handler(request)
+
+
+class EmptyResponseRetryMiddleware(AgentMiddleware):
+    """Middleware that retries when the model returns an empty response with no tool calls.
+
+    Some LLMs may return AIMessages with empty
+    content and no tool calls, which terminates the agent loop prematurely.
+    This middleware detects that case and retries with a HumanMessage nudge
+    telling the model what went wrong and how to proceed.
+
+    TODO: Note on thinking tokens: each retry is a fresh LLM API call. The model's
+    previous response (including any reasoning tokens) will likely be discarded —
+    it is not included in the retry request. The nudge gives the model context
+    about what happened so the retry is more likely to succeed than a blind replay.
+    """
+
+    _RETRY_NUDGE = (
+        "Your previous response was {length} characters with no tool calls. "
+        "This is too short to be useful. Either continue your work by making tool calls "
+        "to gather more information, or write a complete, substantive response with your findings."
+    )
+
+    def __init__(
+        self,
+        min_content_length: int = 100,
+        max_retries: int = 3,
+    ):
+        self.min_content_length = min_content_length
+        self.max_retries = max_retries
+
+    async def awrap_model_call(self, request, handler):
+        response = await handler(request)
+        for attempt in range(self.max_retries):
+            if not self._is_empty_terminal_response(response):
+                break
+
+            if self._has_reasoning(response):
+                # The model produced reasoning (chain-of-thought) but no visible content.
+                # This is a "thinking step" from models with enable_thinking=true.
+                # Instead of dropping the reasoning with a nudge, append the model's
+                # response to the history so it can see its own thinking and continue.
+                logger.info(
+                    "Model produced reasoning-only response (no content, no tool calls, attempt %d/%d) — "
+                    "preserving reasoning and retrying",
+                    attempt + 1,
+                    self.max_retries,
+                )
+                modified = request.override(
+                    messages=[*request.messages, *response.result],
+                )
+            else:
+                # Truly empty — no reasoning, no content, no tool calls.
+                content_length = self._get_content_length(response)
+                logger.warning(
+                    "Model returned empty response (%d chars, no tool calls, retry %d/%d)",
+                    content_length,
+                    attempt + 1,
+                    self.max_retries,
+                )
+                nudge = HumanMessage(content=self._RETRY_NUDGE.format(length=content_length))
+                modified = request.override(messages=[*request.messages, nudge])
+
+            response = await handler(modified)
+        return response
+
+    def _is_empty_terminal_response(self, response: ModelResponse) -> bool:
+        """Check if the response is an empty AIMessage with no tool calls."""
+        if not response.result:
+            return True
+        last_msg = response.result[-1]
+        if not isinstance(last_msg, AIMessage):
+            return False
+        last_content = last_msg.content or ""
+        has_content = bool(len(str(last_content).strip()) >= self.min_content_length)
+        has_tool_calls = bool(last_msg.tool_calls)
+        return not has_tool_calls and not has_content
+
+    def _has_reasoning(self, response: ModelResponse) -> bool:
+        """Check if the response has reasoning_content (chain-of-thought from thinking models)."""
+        if not response.result:
+            return False
+        last_msg = response.result[-1]
+        if not isinstance(last_msg, AIMessage):
+            return False
+        return bool(last_msg.additional_kwargs.get("reasoning_content"))
+
+    @staticmethod
+    def _get_content_length(response: ModelResponse) -> int:
+        """Get the content length of the last message in the response."""
+        if not response.result:
+            return 0
+        last_msg = response.result[-1]
+        if not isinstance(last_msg, AIMessage):
+            return 0
+        return len(str(last_msg.content or "").strip())
+
+
+class ReportValidationMiddleware(AgentMiddleware):
+    """Validates terminal responses as complete reports. Retries with a
+    continuation nudge if the response is too short or lacks structure.
+
+    Only fires on terminal responses (no tool calls). If the model makes
+    tool calls on retry, those flow back to the agent loop normally.
+    """
+
+    _NUDGE = "Continue with the research workflow. You have not completed the task yet."
+
+    def __init__(self, min_length: int = 5000, min_sections: int = 2, max_retries: int = 2):
+        self.min_length = min_length
+        self.min_sections = min_sections
+        self.max_retries = max_retries
+
+    def _is_incomplete_report(self, response: ModelResponse) -> tuple[bool, str]:
+        if not response.result:
+            return False, ""
+        last_msg = response.result[-1]
+        if not isinstance(last_msg, AIMessage):
+            return False, ""
+        if last_msg.tool_calls:
+            return False, ""  # not terminal — skip
+
+        content = str(last_msg.content or "")
+        if len(content) < self.min_length:
+            return True, f"too_short ({len(content)} chars)"
+        if content.count("## ") < self.min_sections:
+            return True, f"missing_sections ({content.count('## ')} found)"
+        return False, ""
+
+    async def awrap_model_call(self, request, handler):
+        response = await handler(request)
+        for attempt in range(self.max_retries):
+            incomplete, reason = self._is_incomplete_report(response)
+            if not incomplete:
+                break
+            logger.warning("Report incomplete (retry %d/%d): %s", attempt + 1, self.max_retries, reason)
+            nudge = HumanMessage(content=self._NUDGE)
+            modified = request.override(messages=[*request.messages, nudge])
+            response = await handler(modified)
+        return response
