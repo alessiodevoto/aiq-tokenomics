@@ -16,7 +16,7 @@ description = "NAT-based Google Scholar paper search tool using Serper (Google S
 readme = "README.md"
 requires-python = ">=3.11,<3.14"
 dependencies = [
-    "nvidia-nat==1.4.0",
+    "nvidia-nat==1.6.0",
     "httpx>=0.24.0",
     "pydantic>=2.0.0",
 ]

@@ -39,6 +39,10 @@ while [[ $# -gt 0 ]]; do
             OUTPUT_DIR_REL="$2"
             shift 2
             ;;
+        --config)
+            CONFIG_FILE="$2"
+            shift 2
+            ;;
         --env)
             ENV_FILE="$2"
             shift 2
@@ -51,6 +55,7 @@ while [[ $# -gt 0 ]]; do
             echo ""
             echo "Options:"
             echo "  --test          Run a single item (idx=$TEST_FILTER_ID) for testing"
+            echo "  --config C      Config file path relative to project root (default: $CONFIG_FILE)"
             echo "  --output-dir D  Output directory relative to project root (overrides PREFIX)"
             echo "  --env E         Env file path (default: $ENV_FILE)"
             echo "  --help, -h      Show this help"

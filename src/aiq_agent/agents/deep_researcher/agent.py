@@ -24,6 +24,7 @@ from typing import Any
 
 from deepagents.backends import StateBackend
 from deepagents.middleware.filesystem import FilesystemMiddleware
+from deepagents.middleware.subagents import GENERAL_PURPOSE_SUBAGENT
 from deepagents.middleware.subagents import SubAgentMiddleware
 from langchain.agents import create_agent
 from langchain.agents.middleware import ModelRetryMiddleware
@@ -204,11 +205,16 @@ class DeepResearcherAgent:
                 initial_delay=1.0,
             ),
             SubAgentMiddleware(
-                default_model=self.llm_provider.get(LLMRole.ORCHESTRATOR),
-                default_tools=self.all_tools,
-                subagents=self.subagents,
-                default_middleware=subagent_middleware,
-                general_purpose_agent=True,
+                backend=backend,
+                subagents=[
+                    {
+                        **GENERAL_PURPOSE_SUBAGENT,
+                        "model": self.llm_provider.get(LLMRole.ORCHESTRATOR),
+                        "tools": self.all_tools,
+                        "middleware": subagent_middleware,
+                    },
+                    *({**spec, "middleware": subagent_middleware} for spec in self.subagents),
+                ],
             ),
         ]
 
