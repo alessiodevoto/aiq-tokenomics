@@ -40,6 +40,10 @@ bash run_workflow_save_per_item.sh
 ### Step 3: Run evaluation
 Follow instructions in the [Deep Research Bench II Github Repository](https://github.com/imlrz/DeepResearch-Bench-II/tree/main) to run evaluation and obtain scores.
 
+## Tokenomics (cost / profiling HTML)
+
+After eval completes, see **[TOKENOMICS.md](./TOKENOMICS.md)** for how to generate `tokenomics_report.html` from `all_requests_profiler_traces.json`.
+
 ## Optional: Phoenix Tracing
 
 If your config enables Phoenix tracing, start the Phoenix server before running `nat eval`.

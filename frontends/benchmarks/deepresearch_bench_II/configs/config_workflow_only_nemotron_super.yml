@@ -93,7 +93,7 @@ llms:
   nemotron_super:
     _type: openai
     model_name: nvidia/nvidia/nemotron-3-super-v3
-    base_url: "https://integrate.api.nvidia.com/v1"
+    base_url: "https://inference-api.nvidia.com/v1"
     api_key: ${NVIDIA_API_KEY}
     temperature: 0.7
     max_tokens: 128000
