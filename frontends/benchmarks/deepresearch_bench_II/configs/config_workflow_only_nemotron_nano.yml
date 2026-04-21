@@ -104,7 +104,7 @@ llms:
         enable_thinking: true
 
   nemotron_nano:
-    type: openai
+    _type: openai
     model_name: "nvidia/nvidia/Nemotron-3-Nano-30B-A3B"
     base_url: "https://inference-api.nvidia.com/v1"
     api_key: ${INFERENCE_NVIDIA_API_KEY}
@@ -156,7 +156,7 @@ eval:
       filter:
         allowlist:
           field:
-            idx: [1,2,3,4,5,6,7,8,9,10]
+            idx: [5,6,7,8,9,10]
     profiler:
       token_uniqueness_forecast: true
       workflow_runtime_forecast: true
